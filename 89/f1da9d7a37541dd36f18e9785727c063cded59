@@ -1,0 +1,34 @@
+.gitignore
+  h_feb0db10da3b67 1-4
+LICENSE
+  h_feb0db10da3b67 1-21
+README.md
+  h_feb0db10da3b67 1-122
+bin/sfs
+  h_feb0db10da3b67 1-431
+bin/sfsd.py
+  h_feb0db10da3b67 1-206
+docs/INSTALL.md
+  h_feb0db10da3b67 1-201
+docs/SKILLS.md
+  h_feb0db10da3b67 1-162
+docs/USAGE.md
+  h_feb0db10da3b67 1-158
+install.sh
+  h_feb0db10da3b67 1-257
+skill/SKILL.md
+  h_feb0db10da3b67 1-160
+tests/smoke.sh
+  h_feb0db10da3b67 1-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "89f1da9d7a37541dd36f18e9785727c063cded59",
+  "prompts": {},
+  "humans": {
+    "h_feb0db10da3b67": {
+      "author": "Oscar Salvador Magallanes <oscarsm@inditex.com>"
+    }
+  }
+}
