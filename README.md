@@ -57,7 +57,8 @@ las opciones.
 
 Requisitos: macOS, Homebrew y una conexión de Snowflake. El instalador **instala
 el CLI de Snowflake si falta** y **lanza un asistente** para configurar la
-conexión. Ver [docs/INSTALL.md](docs/INSTALL.md) para el detalle y las opciones.
+conexión, con la cuenta de Inditex ya propuesta: solo hay que pulsar Enter.
+Ver [docs/INSTALL.md](docs/INSTALL.md) para el detalle y las opciones.
 
 ## Uso
 

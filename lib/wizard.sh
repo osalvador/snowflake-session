@@ -18,6 +18,49 @@ wiz_ok()   { printf '%s  ok%s %s\n' "$WIZ_GREEN" "$WIZ_OFF" "$*"; }
 wiz_warn() { printf '%s  !!%s %s\n' "$WIZ_YELL" "$WIZ_OFF" "$*"; }
 wiz_err()  { printf '%s  xx%s %s\n' "$WIZ_RED" "$WIZ_OFF" "$*" >&2; }
 
+# Cuenta propuesta cuando no hay ninguna conexión de la que deducirla.
+# Sobrescribible:  SFS_DEFAULT_ACCOUNT=miempresa.west-europe.azure ./install.sh
+DEFAULT_ACCOUNT="${SFS_DEFAULT_ACCOUNT:-inditex.west-europe.azure}"
+
+# Cuenta a proponer: la de las conexiones existentes si hay alguna; si no, la conocida.
+guess_account() {
+  local acct=""
+  acct="$(snow connection list --format json 2>/dev/null | python3 -c '
+import collections, json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+c = collections.Counter(x.get("parameters", {}).get("account", "") for x in data)
+c.pop("", None)
+if c:
+    print(c.most_common(1)[0][0])
+' 2>/dev/null || true)"
+  [ -n "$acct" ] || acct="$DEFAULT_ACCOUNT"
+  printf '%s' "$acct"
+}
+
+# Email a proponer: git config, o el usuario de una conexión existente.
+guess_user() {
+  local u=""
+  u="$(git config --global user.email 2>/dev/null || true)"
+  if [ -z "$u" ]; then
+    u="$(snow connection list --format json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for x in data:
+    u = x.get("parameters", {}).get("user", "")
+    if u:
+        print(u)
+        break
+' 2>/dev/null || true)"
+  fi
+  printf '%s' "$u"
+}
+
 # Pregunta con valor por defecto. Uso: ask <variable> <pregunta> [defecto]
 ask() {
   local __var="$1" __prompt="$2" __default="${3:-}" __reply=""
@@ -129,13 +172,22 @@ wizard_main() {
 
   ask conn_name "Nombre de la conexión" "$candidate"
 
-  ask account "Cuenta Snowflake (account)" ""
+  local def_account def_user
+  def_account="$(guess_account)"
+  def_user="$(guess_user)"
+
+  echo "  ${WIZ_DIM}Pulsa Enter para aceptar el valor propuesto entre corchetes.${WIZ_OFF}"
+  ask account "Cuenta Snowflake (account)" "$def_account"
   if [ -z "$account" ]; then
     wiz_err "la cuenta es obligatoria"
     return 1
   fi
 
-  ask user "Usuario (email corporativo)" ""
+  if [ -n "$def_user" ]; then
+    ask user "Usuario (email)" "$def_user"
+  else
+    ask user "Usuario (email corporativo)" ""
+  fi
   if [ -z "$user" ]; then
     wiz_err "el usuario es obligatorio"
     return 1

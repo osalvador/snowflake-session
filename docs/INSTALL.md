@@ -78,17 +78,40 @@ use también bajo launchd.
 
 ### Sin conexiones existentes
 
-Pregunta, en orden:
+Pregunta, en orden. **Todos los valores obligatorios vienen propuestos**: basta
+pulsar Enter.
 
-| Campo | Obligatorio | Notas |
+| Campo | Obligatorio | Valor propuesto |
 |---|---|---|
-| Nombre de la conexión | sí | propone uno libre (`inditex`, `inditex2`, …) |
-| Cuenta (account) | sí | p. ej. `miempresa.west-europe.azure` |
-| Usuario | sí | tu email corporativo |
-| Autenticación | sí | `externalbrowser` (SSO, por defecto), `username_password`, `keypair` |
-| Database, Schema, Role, Warehouse | no | Enter para omitir |
-| Marcar como por defecto | no | sí por defecto |
-| Probar la conexión | no | abre el navegador |
+| Nombre de la conexión | sí | uno libre (`inditex`, `inditex2`, …) |
+| Cuenta (account) | sí | la de tus conexiones existentes; si no hay, `inditex.west-europe.azure` |
+| Usuario | sí | `git config user.email`, o el de una conexión existente |
+| Autenticación | sí | `externalbrowser` (SSO), `username_password`, `keypair` |
+| Database, Schema, Role, Warehouse | no | vacío |
+| Marcar como por defecto | no | sí |
+| Probar la conexión | no | no (abre el navegador) |
+
+Ejemplo de sesión (solo pulsando Enter):
+
+```
+Nombre de la conexión [inditex]:
+Cuenta Snowflake (account) [inditex.west-europe.azure]:
+Usuario (email) [tu.email@empresa.com]:
+Elige [1]:
+Database por defecto:
+¿Marcar como conexión por defecto del CLI? [Y/n]:
+```
+
+#### Cambiar la cuenta propuesta
+
+La cuenta por defecto es `inditex.west-europe.azure`. Si trabajas en otra:
+
+```bash
+SFS_DEFAULT_ACCOUNT="miempresa.west-europe.azure" ./install.sh
+```
+
+O escríbela a mano cuando el asistente la pregunte; el corchete es solo la
+propuesta.
 
 Se invoca el propio `snow connection add` con `--no-interactive`, así que el
 resultado es idéntico a configurarlo a mano.
