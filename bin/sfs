@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""sfs — sesión persistente de Snowflake para la línea de comandos.
+
+Uso:
+    sfs start            arranca el daemon (no abre navegador)
+    sfs stop             detiene el daemon
+    sfs restart          reinicia el daemon
+    sfs status           estado del daemon y de la conexión
+    sfs log [-f] [-n N]  muestra el log del daemon
+    sfs login            fuerza la conexión (abre navegador si hace falta)
+    sfs sql "SELECT ..." ejecuta SQL
+    sfs file consulta.sql  ejecuta un fichero SQL
+    sfs tables [db[.schema]]  lista tablas
+    sfs cols <tabla>     describe columnas de una tabla
+
+El login por navegador se hace UNA sola vez por sesión de daemon: las
+siguientes consultas reutilizan la conexión sin volver a autenticar.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+BASE = os.path.join(HOME, ".snowflake-session")
+SOCK = os.path.join(BASE, "run", "sfs.sock")
+STATE_F = os.path.join(BASE, "run", "sfs.state.json")
+PID_F = os.path.join(BASE, "run", "sfs.pid")
+LOG_F = os.path.join(BASE, "log", "sfs.log")
+DAEMON = os.path.join(BASE, "bin", "sfsd.py")
+PLIST = os.path.join(HOME, "Library", "LaunchAgents", "com.oscarsm.snowflake-session.plist")
+LABEL = "com.oscarsm.snowflake-session"
+
+# Intérprete con snowflake-connector instalado (el del CLI de Snowflake).
+PY_CANDIDATES = [
+    "/opt/homebrew/opt/snowflake-cli/libexec/bin/python",
+    "/opt/homebrew/Cellar/snowflake-cli/3.29.0_1/libexec/bin/python",
+]
+
+TIMEOUT_DEFAULT = 600
+
+
+def find_python() -> str:
+    for cand in PY_CANDIDATES:
+        if os.path.exists(cand):
+            return cand
+    # último recurso: python3 del PATH con el connector instalado
+    return sys.executable
+
+
+def read_state() -> dict:
+    try:
+        with open(STATE_F) as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def read_pid() -> int | None:
+    try:
+        with open(PID_F) as fh:
+            pid = int(fh.read().strip())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
+def call_daemon(payload: dict, timeout: int = TIMEOUT_DEFAULT) -> dict:
+    if not os.path.exists(SOCK):
+        return {"ok": False, "error": "daemon no iniciado (ejecuta: sfs start)"}
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(SOCK)
+        s.sendall((json.dumps(payload) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    except socket.timeout:
+        return {"ok": False, "error": f"timeout tras {timeout}s"}
+    except OSError as exc:
+        return {"ok": False, "error": f"socket: {exc}"}
+    finally:
+        s.close()
+
+    try:
+        return json.loads(buf.decode())
+    except json.JSONDecodeError:
+        return {"ok": False, "error": "respuesta invalida", "raw": buf[:300].decode(errors="replace")}
+
+
+# ---------------------------------------------------------------- comandos
+
+
+def cmd_start(args: list[str]) -> int:
+    if read_pid():
+        print(f"daemon ya en ejecución (pid {read_pid()})")
+        return 0
+
+    # Si hay LaunchAgent instalado, delegar en launchd para no perder el
+    # arranque automático al arrancar a mano.
+    if os.path.exists(PLIST):
+        r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", PLIST],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            for _ in range(50):
+                if read_pid() and os.path.exists(SOCK):
+                    print(f"daemon iniciado bajo launchd (pid {read_pid()}) — conexión perezosa, sin login")
+                    print(f"socket: {SOCK}")
+                    print(f"log:    {LOG_F}")
+                    return 0
+                time.sleep(0.1)
+
+    for d in ("run", "log", "bin"):
+        os.makedirs(os.path.join(BASE, d), exist_ok=True)
+
+    py = find_python()
+    logf = open(LOG_F, "a")
+    proc = subprocess.Popen(
+        [py, DAEMON],
+        stdout=logf,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        cwd=BASE,
+    )
+
+    for _ in range(50):
+        if read_pid() and os.path.exists(SOCK):
+            print(f"daemon iniciado (pid {proc.pid}) — conexión perezosa, sin login todavía")
+            print(f"socket: {SOCK}")
+            print(f"log:    {LOG_F}")
+            return 0
+        time.sleep(0.1)
+
+    print("ERROR: el daemon no arrancó; revisa el log:", file=sys.stderr)
+    print(f"  tail {LOG_F}", file=sys.stderr)
+    return 1
+
+
+def cmd_stop(args: list[str]) -> int:
+    # Si está gestionado por launchd, descargarlo para que no lo reinicie.
+    if os.path.exists(PLIST):
+        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", PLIST],
+                       capture_output=True)
+
+    pid = read_pid()
+    if not pid:
+        print("daemon no está en ejecución")
+        for path in (SOCK, PID_F):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        return 0
+
+    try:
+        os.kill(pid, 15)
+    except OSError as exc:
+        print(f"no se pudo señalizar el pid {pid}: {exc}", file=sys.stderr)
+
+    for _ in range(50):
+        if not read_pid():
+            break
+        time.sleep(0.1)
+
+    for path in (SOCK, PID_F):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+    print(f"daemon detenido (pid {pid})")
+    return 0
+
+
+def cmd_restart(args: list[str]) -> int:
+    cmd_stop([])
+    time.sleep(0.3)
+    # cmd_start delega en launchd si hay LaunchAgent instalado.
+    return cmd_start([])
+
+
+def cmd_status(args: list[str]) -> int:
+    pid = read_pid()
+    st = read_state()
+
+    print("sfs — sesión persistente de Snowflake")
+    print(f"  base:      {BASE}")
+    print(f"  conexión:  {st.get('conn', '(desconocida)')}")
+    print(f"  intérprete:{find_python()}")
+
+    if not pid:
+        print("  daemon:    DETENIDO")
+        print("             arranca con: sfs start")
+        return 1
+
+    print(f"  daemon:    EN EJECUCIÓN (pid {pid})")
+    ping = call_daemon({"sql": "__PING__"}, timeout=5)
+    if not ping.get("ok"):
+        print(f"  socket:    SIN RESPUESTA ({ping.get('error')})")
+        return 1
+
+    print(f"  socket:    OK ({SOCK})")
+
+    st = read_state()
+    state = st.get("state", "?")
+    labels = {
+        "idle": "inactivo (sin login todavía; se conectará en la primera consulta)",
+        "connecting": "conectando (login por navegador en curso)",
+        "ready": "listo (sesión autenticada, reutilizable)",
+        "connect_failed": "fallo de conexión",
+        "stopped": "detenido",
+    }
+    print(f"  conexión:  {state} — {labels.get(state, state)}")
+    if st.get("error"):
+        print(f"  error:     {st['error']}")
+    if st.get("updated"):
+        print(f"  actualizado: {st['updated']}")
+
+    if os.path.exists(PLIST):
+        r = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"],
+                           capture_output=True, text=True)
+        print(f"  arranque:  automático (launchd) {'cargado' if r.returncode == 0 else 'no cargado'}")
+    else:
+        print("  arranque:  manual (sin launchd)")
+    return 0
+
+
+def cmd_log(args: list[str]) -> int:
+    if not os.path.exists(LOG_F):
+        print("sin log todavía")
+        return 0
+    follow = "-f" in args
+    n = 40
+    if "-n" in args:
+        try:
+            n = int(args[args.index("-n") + 1])
+        except (IndexError, ValueError):
+            pass
+    cmd = ["tail", "-n", str(n)]
+    if follow:
+        cmd.append("-f")
+    cmd.append(LOG_F)
+    return subprocess.call(cmd)
+
+
+def cmd_login(args: list[str]) -> int:
+    """Fuerza la conexión (abre el navegador si aún no hay sesión)."""
+    if not read_pid():
+        rc = cmd_start([])
+        if rc:
+            return rc
+    print("estableciendo conexión… (si es la primera vez se abrirá el navegador)")
+    resp = call_daemon({"sql": "SELECT CURRENT_USER() AS usuario, CURRENT_ROLE() AS rol"},
+                       timeout=TIMEOUT_DEFAULT)
+    if not resp.get("ok"):
+        print(json.dumps(resp, indent=2, default=str))
+        return 1
+    print(json.dumps(resp, indent=2, default=str))
+    return 0
+
+
+def _print_table(resp: dict) -> int:
+    if not resp.get("ok"):
+        print(json.dumps(resp, indent=2, default=str))
+        return 1
+    cols = resp.get("columns") or []
+    rows = resp.get("rows") or []
+    if not cols:
+        print("(sin resultados)")
+        return 0
+    widths = [len(c) for c in cols]
+    srows = []
+    for r in rows:
+        cells = ["" if v is None else str(v) for v in r]
+        srows.append(cells)
+        for i, c in enumerate(cells):
+            widths[i] = max(widths[i], len(c))
+    print(" | ".join(c.ljust(widths[i]) for i, c in enumerate(cols)))
+    print("-+-".join("-" * w for w in widths))
+    for cells in srows:
+        print(" | ".join(c.ljust(widths[i]) for i, c in enumerate(cells)))
+    print(f"\n{resp.get('row_count', len(rows))} fila(s)")
+    return 0
+
+
+def cmd_sql(args: list[str]) -> int:
+    if not args:
+        print('uso: sfs sql "SELECT ..."', file=sys.stderr)
+        return 2
+    sql = " ".join(args)
+    if not read_pid():
+        print("daemon no iniciado; arrancando…", file=sys.stderr)
+        if cmd_start([]):
+            return 1
+    return _print_table(call_daemon({"sql": sql}))
+
+
+def cmd_file(args: list[str]) -> int:
+    if not args:
+        print("uso: sfs file consulta.sql", file=sys.stderr)
+        return 2
+    path = args[0]
+    try:
+        with open(path) as fh:
+            sql = fh.read()
+    except OSError as exc:
+        print(f"no se pudo leer {path}: {exc}", file=sys.stderr)
+        return 1
+    if not read_pid():
+        if cmd_start([]):
+            return 1
+    return _print_table(call_daemon({"sql": sql}))
+
+
+def cmd_tables(args: list[str]) -> int:
+    target = args[0] if args else ""
+    parts = target.split(".") if target else []
+    if len(parts) >= 2:
+        sql = f"SELECT table_schema, table_name FROM {parts[0]}.information_schema.tables WHERE table_schema = '{parts[1]}' ORDER BY 1,2"
+    elif len(parts) == 1:
+        sql = f"SELECT table_schema, table_name FROM {parts[0]}.information_schema.tables ORDER BY 1,2 LIMIT 500"
+    else:
+        sql = "SHOW DATABASES"
+    return cmd_sql([sql])
+
+
+def cmd_cols(args: list[str]) -> int:
+    if not args:
+        print("uso: sfs cols <db.schema.tabla>", file=sys.stderr)
+        return 2
+    return cmd_sql([f"DESC TABLE {args[0]}"])
+
+
+def cmd_install(args: list[str]) -> int:
+    """Instala el LaunchAgent para arranque automático al iniciar sesión."""
+    os.makedirs(os.path.dirname(PLIST), exist_ok=True)
+    py = find_python()
+    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{py}</string>
+        <string>{DAEMON}</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>{BASE}</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>{LOG_F}</string>
+    <key>StandardErrorPath</key>
+    <string>{LOG_F}</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+</dict>
+</plist>
+"""
+    with open(PLIST, "w") as fh:
+        fh.write(plist)
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", PLIST], capture_output=True)
+    r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", PLIST],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        print(f"aviso launchctl bootstrap: {r.stderr.strip()}", file=sys.stderr)
+    print(f"LaunchAgent instalado: {PLIST}")
+    print("el daemon arrancará automáticamente al iniciar sesión")
+    return 0
+
+
+def cmd_uninstall(args: list[str]) -> int:
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", PLIST], capture_output=True)
+    try:
+        os.unlink(PLIST)
+        print(f"LaunchAgent eliminado: {PLIST}")
+    except OSError:
+        print("no había LaunchAgent instalado")
+    return 0
+
+
+COMMANDS = {
+    "start": cmd_start,
+    "stop": cmd_stop,
+    "restart": cmd_restart,
+    "status": cmd_status,
+    "log": cmd_log,
+    "login": cmd_login,
+    "sql": cmd_sql,
+    "file": cmd_file,
+    "tables": cmd_tables,
+    "cols": cmd_cols,
+    "install": cmd_install,
+    "uninstall": cmd_uninstall,
+}
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    cmd = sys.argv[1]
+    fn = COMMANDS.get(cmd)
+    if not fn:
+        print(f"comando desconocido: {cmd}\n", file=sys.stderr)
+        print(__doc__)
+        return 2
+    return fn(sys.argv[2:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
