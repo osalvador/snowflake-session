@@ -1,0 +1,24 @@
+README.md
+  h_feb0db10da3b67 58-60,97-98
+bin/sfsd.py
+  h_feb0db10da3b67 24,35,41-83
+docs/INSTALL.md
+  h_feb0db10da3b67 8-9,11-14,34-40,42,51,64-79,81-98,115,117-122,124,127-128,131-133
+install.sh
+  h_feb0db10da3b67 6,8,21,26,33-34,38,60-64,69-70,103,107,111,113-141,144,148-149,154-198,206,211-218
+lib/wizard.sh
+  h_feb0db10da3b67 1-228
+skill/SKILL.md
+  h_feb0db10da3b67 5,85-92,95-96,99-100,108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4b9ddb802508a998383d5173680f83a1111b4bc3",
+  "prompts": {},
+  "humans": {
+    "h_feb0db10da3b67": {
+      "author": "Oscar Salvador Magallanes <oscarsm@inditex.com>"
+    }
+  }
+}
