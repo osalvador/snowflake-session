@@ -2,7 +2,7 @@
 name: snowflake-session
 description: "Use whenever you need to query Snowflake from the command line via the `sfs` command: running SQL, exploring tables and columns, or when the user mentions Snowflake, snowsql, fetching data, querying tables, or asks to avoid repeated browser logins. Covers the persistent-session daemon (log in once, reuse for every subsequent query), the start/stop/status/log/restart lifecycle, the LaunchAgent autostart, and troubleshooting expired JWT or repeated authentication prompts. Do not use for the Snowflake Portal web UI (snowflakeportal.inditex.com) or for designing or reviewing Snowflake data models."
 metadata:
-    version: 1.1
+    version: 1.2
 ---
 
 # Snowflake via `sfs` (persistent session)
@@ -82,15 +82,22 @@ Check with: `sfs status` → `arranque: automático (launchd) cargado`.
 
 ## Configuration
 
-The default connection is `sender_oy` (defined in the Snowflake CLI). To use
-another one:
+The connection is resolved in this order:
+
+1. `SFS_CONNECTION` environment variable
+2. `~/.snowflake-session/config.json` → `{"connection": "name"}` (written by `install.sh`)
+3. The connection marked as default in the Snowflake CLI
+4. If only one connection is configured, that one
+
+To change it:
 
 ```bash
-SFS_CONNECTION=my_connection sfs start
+echo '{"connection": "my_connection"}' > ~/.snowflake-session/config.json
+sfs restart
 ```
 
-Available connections are listed with `snow connection list` and defined in
-`~/Library/Application Support/snowflake/config.toml`.
+Available connections are listed with `snow connection list`. If none exists,
+run `./lib/wizard.sh` from the repo, or `snow connection add`.
 
 ## On-disk layout
 
@@ -98,6 +105,7 @@ Available connections are listed with `snow connection list` and defined in
 ~/.snowflake-session/
 ├── bin/sfs              # user command
 ├── bin/sfsd.py          # daemon (Unix socket, lazy connection)
+├── config.json          # chosen connection (optional)
 ├── run/sfs.sock         # socket (0600)
 ├── run/sfs.state.json   # connection state
 ├── run/sfs.pid          # daemon pid

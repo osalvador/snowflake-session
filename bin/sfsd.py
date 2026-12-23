@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import socket
+import subprocess
 import sys
 import time
 import traceback
@@ -31,10 +32,53 @@ SOCK = os.path.join(BASE, "run", "sfs.sock")
 STATE_F = os.path.join(BASE, "run", "sfs.state.json")
 PID_F = os.path.join(BASE, "run", "sfs.pid")
 
-CONN_NAME = os.environ.get("SFS_CONNECTION", "sender_oy")
+CONF_F = os.path.join(BASE, "config.json")
 
 _conn = None
 _connecting = False
+
+
+def resolve_connection() -> str:
+    """Nombre de la conexión a usar, por orden de prioridad.
+
+    1. SFS_CONNECTION (entorno)
+    2. ~/.snowflake-session/config.json  {"connection": "..."}  (lo escribe install.sh)
+    3. La conexión marcada como default en el CLI de Snowflake
+    4. Si solo hay una configurada, esa
+    """
+    env = os.environ.get("SFS_CONNECTION")
+    if env:
+        return env
+
+    try:
+        with open(CONF_F) as fh:
+            name = (json.load(fh) or {}).get("connection")
+        if name:
+            return name
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    # Preguntar al CLI de Snowflake.
+    try:
+        out = subprocess.run(
+            ["snow", "connection", "list", "--format", "json"],
+            capture_output=True, text=True, timeout=30,
+        ).stdout
+        # El CLI puede imprimir un aviso de versión antes del JSON.
+        start = out.find("[")
+        data = json.loads(out[start:]) if start >= 0 else []
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError):
+        return "default"
+
+    for c in data:
+        if c.get("is_default") and c.get("connection_name"):
+            return c["connection_name"]
+    if len(data) == 1 and data[0].get("connection_name"):
+        return data[0]["connection_name"]
+    return "default"
+
+
+CONN_NAME = resolve_connection()
 
 
 def write_state(**kw):

@@ -5,9 +5,13 @@
 | Requisito | Comprobación | Instalación |
 |---|---|---|
 | macOS | `uname` | — |
-| CLI de Snowflake | `snow --version` | `brew install snowflake-cli` |
+| Homebrew | `brew --version` | [brew.sh](https://brew.sh) |
+| CLI de Snowflake | `snow --version` | `brew install snowflake-cli` (automático) |
 | Python con el conector | ver abajo | incluido en el CLI |
-| Conexión configurada | `snow connection list` | `snow connection add` |
+| Conexión configurada | `snow connection list` | asistente del instalador |
+
+El instalador **instala el CLI de Snowflake automáticamente** si no lo encuentra,
+usando Homebrew. Solo necesitas Homebrew.
 
 El intérprete de Python debe poder importar `snowflake.connector`. El CLI de
 Snowflake lo trae incluido, así que normalmente no hay que instalar nada más.
@@ -27,12 +31,15 @@ cd snowflake-session
 
 Qué hace:
 
-1. Comprueba que existen `snow` y un Python con el conector.
-2. Copia `bin/sfs` y `bin/sfsd.py` a `~/.snowflake-session/bin/`.
-3. Crea el enlace `~/.local/bin/sfs`.
-4. Escribe `~/Library/LaunchAgents/com.oscarsm.snowflake-session.plist` para el
+1. Comprueba que existen `snow` y un Python con el conector. **Si `snow` no está
+   instalado, lo instala con Homebrew** (`brew install snowflake-cli`).
+2. Si no hay ninguna conexión configurada, lanza un **asistente interactivo**
+   que crea una (ver abajo).
+3. Copia `bin/sfs` y `bin/sfsd.py` a `~/.snowflake-session/bin/`.
+4. Crea el enlace `~/.local/bin/sfs`.
+5. Escribe `~/Library/LaunchAgents/com.oscarsm.snowflake-session.plist` para el
    arranque automático y lo carga con `launchctl`.
-5. Copia la skill a `~/.agents/skills/snowflake-session` y la enlaza en los
+6. Copia la skill a `~/.agents/skills/snowflake-session` y la enlaza en los
    agentes que tengas instalados.
 
 ### Opciones
@@ -41,6 +48,7 @@ Qué hace:
 |---|---|
 | `--dry-run` | Muestra qué haría sin cambiar nada |
 | `--no-autostart` | No instala el LaunchAgent (arranque manual con `sfs start`) |
+| `--no-wizard` | No lanza el asistente de conexión |
 | `--skill-only` | Solo despliega la skill, sin daemon |
 | `--daemon-only` | Solo instala daemon y comando, sin skill |
 | `--uninstall` | Desinstala todo |
@@ -53,9 +61,41 @@ Ejemplos:
 ./install.sh --skill-only         # solo la skill en los agentes
 ```
 
-## Configurar una conexión de Snowflake
+## Asistente de configuración de la conexión
 
-`sfs` usa las conexiones del CLI de Snowflake. Si aún no tienes ninguna:
+Si no hay ninguna conexión configurada, el instalador lanza un asistente.
+También puede ejecutarse suelto:
+
+```bash
+./lib/wizard.sh
+```
+
+### Con conexiones existentes
+
+Lista las que ya tienes y permite elegir una por número o nombre. Si eliges una,
+el instalador la fija en `~/.snowflake-session/config.json` para que el daemon la
+use también bajo launchd.
+
+### Sin conexiones existentes
+
+Pregunta, en orden:
+
+| Campo | Obligatorio | Notas |
+|---|---|---|
+| Nombre de la conexión | sí | propone uno libre (`inditex`, `inditex2`, …) |
+| Cuenta (account) | sí | p. ej. `miempresa.west-europe.azure` |
+| Usuario | sí | tu email corporativo |
+| Autenticación | sí | `externalbrowser` (SSO, por defecto), `username_password`, `keypair` |
+| Database, Schema, Role, Warehouse | no | Enter para omitir |
+| Marcar como por defecto | no | sí por defecto |
+| Probar la conexión | no | abre el navegador |
+
+Se invoca el propio `snow connection add` con `--no-interactive`, así que el
+resultado es idéntico a configurarlo a mano.
+
+## Configurar una conexión manualmente
+
+Si prefieres no usar el asistente:
 
 ```bash
 snow connection add \
@@ -72,23 +112,25 @@ snow connection test -c mi_conexion
 snow connection list
 ```
 
-`sfs` usa `sender_oy` por defecto. Para usar otra conexión:
+### Qué conexión usa `sfs`
+
+Por orden de prioridad:
+
+1. `SFS_CONNECTION` (variable de entorno)
+2. `~/.snowflake-session/config.json` → `{"connection": "mi_conexion"}` (lo escribe el instalador)
+3. La conexión marcada como **default** en el CLI
+4. Si solo hay una configurada, esa
+
+Para fijarla de forma permanente:
 
 ```bash
-SFS_CONNECTION=mi_conexion sfs start
+echo '{"connection": "mi_conexion"}' > ~/.snowflake-session/config.json
+sfs restart
 ```
 
-Para fijarla de forma permanente, edita el valor por defecto de `CONN_NAME` en
-`~/.snowflake-session/bin/sfsd.py`, o exporta la variable en tu `~/.zshrc`:
-
-```bash
-export SFS_CONNECTION=mi_conexion
-```
-
-> El daemon lanzado por launchd no hereda tu entorno interactivo. Si quieres que
-> use otra conexión al arrancar, añade `SFS_CONNECTION` al bloque
-> `EnvironmentVariables` del plist, o vuelve a ejecutar `./install.sh` con la
-> variable exportada en esa sesión.
+> El daemon lanzado por launchd no hereda tu entorno interactivo, por eso la
+> conexión elegida se guarda en `config.json` en lugar de depender de una
+> variable exportada.
 
 ## Verificar la instalación
 

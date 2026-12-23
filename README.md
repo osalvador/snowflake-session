@@ -55,8 +55,9 @@ crea el comando `sfs`, configura el arranque automático y despliega la skill en
 los agentes que tengas. Ver [docs/INSTALL.md](docs/INSTALL.md) para el detalle y
 las opciones.
 
-Requisitos: macOS, el CLI de Snowflake (`brew install snowflake-cli`) y una
-conexión configurada.
+Requisitos: macOS, Homebrew y una conexión de Snowflake. El instalador **instala
+el CLI de Snowflake si falta** y **lanza un asistente** para configurar la
+conexión. Ver [docs/INSTALL.md](docs/INSTALL.md) para el detalle y las opciones.
 
 ## Uso
 
@@ -93,6 +94,8 @@ snowflake-session/
 ├── bin/
 │   ├── sfs             comando de usuario
 │   └── sfsd.py         daemon (socket Unix)
+├── lib/
+│   └── wizard.sh       asistente de configuración de conexión
 ├── skill/
 │   └── SKILL.md        skill para agentes
 ├── docs/
